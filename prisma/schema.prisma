@@ -12,4 +12,31 @@ model Tenant {
     name      String
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt
+
+    endpoints WebhookEndpoint[]
+}
+
+model WebhookEndpoint {
+    id        String   @id @default(uuid())
+    tenantId  String
+    url       String
+    secret    String
+    enabled   Boolean  @default(true)
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+    subscriptions EventSubscription[]
+}
+
+model EventSubscription {
+    id         String   @id @default(uuid())
+    endpointId String
+    eventType  String
+    createdAt  DateTime @default(now())
+
+    endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+    @@unique([endpointId, eventType])
+    @@index([eventType])
 }

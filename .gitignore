@@ -4,3 +4,6 @@ dist/
 src/generated/prisma/
 coverage/
 *.log
+
+phase2.docx
+~$*
