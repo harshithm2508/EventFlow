@@ -20,6 +20,7 @@ model Tenant {
 
   endpoints WebhookEndpoint[]
   events    Event[]
+  apiKey    ApiKey?
 }
 
 model WebhookEndpoint {
@@ -65,4 +66,13 @@ model Delivery {
 
   @@unique([eventId, endpointId])
   @@index([status])
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  tenantId  String   @unique
+  keyHash   String   @unique
+  createdAt DateTime @default(now())
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
