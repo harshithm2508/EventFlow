@@ -1,42 +1,68 @@
 generator client {
-    provider = "prisma-client"
-    output   = "../src/generated/prisma"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
-    provider = "postgresql"
+  provider = "postgresql"
+}
+
+enum DeliveryStatus {
+  PENDING
+  SUCCESS
+  FAILED
 }
 
 model Tenant {
-    id        String   @id @default(uuid())
-    name      String
-    createdAt DateTime @default(now())
-    updatedAt DateTime @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now())
 
-    endpoints WebhookEndpoint[]
+  endpoints WebhookEndpoint[]
+  events    Event[]
 }
 
 model WebhookEndpoint {
-    id        String   @id @default(uuid())
-    tenantId  String
-    url       String
-    secret    String
-    enabled   Boolean  @default(true)
-    createdAt DateTime @default(now())
-    updatedAt DateTime @updatedAt
+  id               String   @id @default(uuid())
+  tenantId         String
+  url              String
+  secret           String
+  enabled          Boolean  @default(true)
+  subscribedEvents String[] @default([])
+  createdAt        DateTime @default(now())
 
-    tenant        Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-    subscriptions EventSubscription[]
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
+
+  @@unique([tenantId, url])
+  @@index([tenantId])
 }
 
-model EventSubscription {
-    id         String   @id @default(uuid())
-    endpointId String
-    eventType  String
-    createdAt  DateTime @default(now())
+model Event {
+  id        String   @id @default(uuid())
+  tenantId  String
+  eventType String
+  payload   Json
+  createdAt DateTime @default(now())
 
-    endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
 
-    @@unique([endpointId, eventType])
-    @@index([eventType])
+  @@index([tenantId, createdAt])
+}
+
+model Delivery {
+  id         String         @id @default(uuid())
+  eventId    String
+  endpointId String
+  status     DeliveryStatus @default(PENDING)
+  attempts   Int            @default(0)
+  lastError  String?
+  createdAt  DateTime       @default(now())
+
+  event    Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, endpointId])
+  @@index([status])
 }
