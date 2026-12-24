@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 
 import { prisma } from "./lib/prisma.js";
+import { tenantRoutes } from "./modules/tenants/tenant.routes.js";
 
 export function buildApp() {
     const app = Fastify({
@@ -37,6 +38,8 @@ export function buildApp() {
             })
         }
     });
+
+    app.register(tenantRoutes, { prefix: "/tenants" });
 
     return app;
 }
