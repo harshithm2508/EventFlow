@@ -7,12 +7,6 @@ datasource db {
   provider = "postgresql"
 }
 
-enum DeliveryStatus {
-  PENDING
-  SUCCESS
-  FAILED
-}
-
 model Tenant {
   id        String   @id @default(uuid())
   name      String
@@ -20,20 +14,16 @@ model Tenant {
 
   endpoints WebhookEndpoint[]
   events    Event[]
-  apiKey    ApiKey?
 }
 
 model WebhookEndpoint {
   id               String   @id @default(uuid())
   tenantId         String
   url              String
-  secret           String
-  enabled          Boolean  @default(true)
   subscribedEvents String[] @default([])
   createdAt        DateTime @default(now())
 
-  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  deliveries Delivery[]
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, url])
   @@index([tenantId])
@@ -46,33 +36,7 @@ model Event {
   payload   Json
   createdAt DateTime @default(now())
 
-  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  deliveries Delivery[]
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, createdAt])
-}
-
-model Delivery {
-  id         String         @id @default(uuid())
-  eventId    String
-  endpointId String
-  status     DeliveryStatus @default(PENDING)
-  attempts   Int            @default(0)
-  lastError  String?
-  createdAt  DateTime       @default(now())
-
-  event    Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
-
-  @@unique([eventId, endpointId])
-  @@index([status])
-}
-
-model ApiKey {
-  id        String   @id @default(cuid())
-  tenantId  String   @unique
-  keyHash   String   @unique
-  createdAt DateTime @default(now())
-
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }

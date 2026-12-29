@@ -1,10 +1,6 @@
 import Fastify from "fastify";
 
 import { prisma } from "./lib/prisma.js";
-import { tenantRoutes } from "./modules/tenants/tenant.routes.js";
-import { webhookRoutes } from "./modules/webhook-endpoints/webhook-endpoint.routes.js";
-import { eventRoutes } from "./modules/events/event.routes.js";
-import { deliveryRoutes } from "./modules/deliveries/delivery.routes.js";
 
 export function buildApp() {
     const app = Fastify({
@@ -41,11 +37,6 @@ export function buildApp() {
             })
         }
     });
-
-    app.register(tenantRoutes, { prefix: "/tenants" });
-    app.register(webhookRoutes, { prefix: "/webhook-endpoints"})
-    app.register(eventRoutes, { prefix: "/events" });
-    app.register(deliveryRoutes, { prefix: "/deliveries" });
 
     return app;
 }
