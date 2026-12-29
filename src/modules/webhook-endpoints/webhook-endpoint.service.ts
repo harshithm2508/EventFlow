@@ -1,6 +1,7 @@
 import { url } from "node:inspector";
 import { ApiKey, Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
+import { getTenantFromApiKey } from "../../lib/api-key.js";
 import crypto from "node:crypto";
 
 export interface CreateWebhookEndpoint {
@@ -36,20 +37,4 @@ export async function createWebhookEndpoint (input : CreateWebhookEndpoint) : Pr
         subscribedEvents: webhookEndpoint.subscribedEvents,
         secret: secret
     }
-}
-
-async function getTenantFromApiKey(apiKey : string) : Promise<string> {
-    const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex");
-
-    const apiKeyRecord = await prisma.apiKey.findUnique({
-        where: {
-            keyHash : keyHash
-        }
-    })
-
-    if(!apiKeyRecord){
-        throw new Error("Invalid API key");
-    }
-
-    return apiKeyRecord.id;
 }
