@@ -1,414 +1,200 @@
-# EventFlow: code for review
+# EventFlow
 
-EventFlow is a webhook delivery service. It sits between senders (tenants, such as Swiggy) and the webhook endpoints those tenants register.
+EventFlow is a multi-tenant webhook delivery service. A tenant (any application that produces events) registers the URLs that should be notified and the event types each one cares about. The tenant then sends its events to a single API, and EventFlow stores each event and forwards it to every subscribed URL.
 
-**Stack:** TypeScript, Fastify 5, Prisma 7, PostgreSQL. Redis and BullMQ are installed but not used by the code yet.
+> **Status:** early development. Events are delivered once, during the API request. Retries, background delivery and signed webhooks are not built yet; see [Current limitations](#current-limitations).
 
-## How an event flows
+**Stack:** TypeScript, Node.js, Fastify 5, Prisma 7, PostgreSQL
 
-1. A sender calls `POST /events` with `tenantId`, `eventType` and `payload`.
-2. EventFlow saves the event in the `Event` table.
-3. It finds that tenant's endpoints whose `subscribedEvents` include the `eventType`.
-4. It sends a `POST` with `{ eventType, payload }` to each of them, with a 5-second timeout.
-5. It responds with `201` and `{ event, deliveries }`, where `deliveries` shows success or failure for each endpoint.
+## How it works
 
-## Routes
+```mermaid
+sequenceDiagram
+    participant T as Tenant
+    participant E as EventFlow
+    participant DB as PostgreSQL
+    participant W as Subscribed endpoints
 
-| Route | Purpose |
+    T->>E: POST /events (API key, eventType, payload)
+    E->>DB: Look up tenant by API key hash
+    E->>DB: Save event
+    E->>DB: Find endpoints subscribed to eventType
+    par For each endpoint
+        E->>W: POST { eventType, payload }
+        W-->>E: Response, or timeout after 5 s
+    end
+    E-->>T: 201 { event, deliveries }
+```
+
+1. **Create a tenant.** The response contains an API key. Only its SHA-256 hash is stored, so the key cannot be shown again.
+2. **Register webhook endpoints** with that key, listing the event types each URL subscribes to.
+3. **Send events** with the same key. EventFlow saves the event, delivers it to all matching endpoints in parallel, and reports the result for each one.
+
+The tenant is always identified from the API key, never from the request body.
+
+## Getting started
+
+You need Docker and a Node.js version supported by Prisma 7 (20.19+, 22.12+ or 24+).
+
+```bash
+git clone https://github.com/harshithm2508/EventFlow.git
+cd EventFlow
+npm install
+cp .env.example .env
+```
+
+Fill in `.env`. These values match the local databases in `docker-compose.yaml`:
+
+```env
+NODE_ENV=development
+PORT=3000
+DATABASE_URL=postgresql://eventflow:eventflow_dev_password@localhost:5432/eventflow
+REDIS_URL=redis://localhost:6379
+```
+
+`DATABASE_URL` and `REDIS_URL` are both required at startup, although Redis is not used yet. `PORT` defaults to 3000.
+
+Start the databases, set up Prisma and run the server:
+
+```bash
+docker compose up -d
+npm run prisma:migrate
+npm run prisma:generate
+npm run dev
+```
+
+Check that the server can reach the database:
+
+```bash
+curl http://localhost:3000/health/ready
+```
+
+## API
+
+| Method and path | API key | Purpose |
+|---|---|---|
+| `GET /health/live` | No | Server is running |
+| `GET /health/ready` | No | Database is reachable (`503` if not) |
+| `POST /tenants` | No | Create a tenant and its API key |
+| `POST /webhook-endpoints` | Yes | Register a URL for one or more event types |
+| `POST /events` | Yes | Save an event and deliver it |
+
+Send the API key as `Authorization: Bearer <apiKey>`. The examples below use Bash syntax.
+
+### Create a tenant
+
+```bash
+curl -X POST http://localhost:3000/tenants \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Acme"}'
+```
+
+```json
+{ "id": "<tenant-id>", "name": "Acme", "apiKey": "ef_live_..." }
+```
+
+Save the `apiKey` now; it is only returned once.
+
+### Register a webhook endpoint
+
+```bash
+curl -X POST http://localhost:3000/webhook-endpoints \
+  -H "Authorization: Bearer <apiKey>" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/webhooks", "subscribedEvents": ["order.created"]}'
+```
+
+```json
+{ "id": "<endpoint-id>", "url": "https://example.com/webhooks", "subscribedEvents": ["order.created"] }
+```
+
+The URL must use `http` or `https`, and `subscribedEvents` needs at least one entry. Event types are matched exactly; there are no wildcards.
+
+### Send an event
+
+```bash
+curl -X POST http://localhost:3000/events \
+  -H "Authorization: Bearer <apiKey>" \
+  -H "Content-Type: application/json" \
+  -d '{"eventType": "order.created", "payload": {"orderId": "123"}}'
+```
+
+```json
+{
+  "event": {
+    "id": "<event-id>",
+    "tenantId": "<tenant-id>",
+    "payload": { "orderId": "123" },
+    "eventType": "order.created"
+  },
+  "deliveries": [{ "endpointId": "<endpoint-id>", "success": true }]
+}
+```
+
+`payload` can be any JSON value except `null`. Each subscribed endpoint receives a `POST` with this body:
+
+```json
+{ "eventType": "order.created", "payload": { "orderId": "123" } }
+```
+
+A delivery succeeds if the endpoint returns a 2xx status within 5 seconds. `POST /events` returns `201` even when deliveries fail, so check `deliveries`. The list is empty if no endpoint subscribes to the event type.
+
+### Errors
+
+| Status | Meaning |
 |---|---|
-| `GET /health/live` | Server is up |
-| `GET /health/ready` | Database is reachable |
-| `POST /tenants` | Create a tenant |
-| `POST /webhook-endpoints` | Register an endpoint for a tenant |
-| `POST /events` | Receive an event and deliver it |
+| `400` | Request body failed validation |
+| `401` | API key is missing or invalid |
+| `409` | This tenant has already registered that URL |
+| `500` | Unexpected server error |
 
-`src/modules/events/events.routes.ts` is not registered in `app.ts`. `POST /events` is handled by `src/lib/eventAccepter.ts`.
+## Project structure
 
-## Code
-
-Each block is an exact copy of the file named above it. Environment values and generated Prisma code are left out.
-
-### `src/server.ts`
-
-```ts
-import { buildApp } from "./app.js";
-import { env } from "./config/env.js";
-import { prisma } from "./lib/prisma.js";
-
-const app = buildApp();
-
-async function start() {
-    try {
-        await app.listen({
-            port: env.PORT,
-            host: '0.0.0.0',
-        });
-
-        app.log.info(`EventFlow server running on port ${env.PORT}`);
-    }   catch (error) {
-        app.log.error(error);
-        await prisma.$disconnect();
-        process.exit(1);
-    }
-}
-
-async function shutdown() {
-    app.log.info("Shutting down EventFlow...");
-
-    try{
-        await app.close();
-        await prisma.$disconnect();
-
-        process.exit(0);
-    }   catch(error){
-        app.log.error(error);
-        process.exit(1);
-    }
-}
-
-process.once("SIGINT", () => void shutdown());
-process.once("SIGTERM", () => void shutdown());
-
-void start();
+```text
+prisma/
+  schema.prisma          Database models
+  migrations/            Migration history
+src/
+  server.ts              Starts and gracefully stops the server
+  app.ts                 Builds the Fastify app: health checks and routes
+  config/env.ts          Loads and validates environment variables
+  lib/
+    apiKey.ts            Generates and hashes API keys
+    authenticate.ts      Resolves the tenant from the API key
+    prisma.ts            Prisma client
+  modules/
+    tenants/             Tenant creation
+    webhook-endpoints/   Endpoint registration
+    events/              Event storage and delivery
 ```
 
-### `src/app.ts`
+In each module, `*.routes.ts` handles HTTP and validation, and `*.service.ts` handles database access and business logic.
 
-```ts
-import Fastify from "fastify";
+### Data model
 
-import { prisma } from "./lib/prisma.js";
-import { tenantRoutes } from "./modules/tenants/tenants.routes.js";
-import { webhookEndpointRoutes } from "./modules/webhook-endpoints/webhook-endpoints.routes.js";
-import { eventAccepterRoute } from "./lib/eventAccepter.js";
+- **Tenant** owns one API key and any number of endpoints and events.
+- **ApiKey** stores the hash of a tenant's key.
+- **WebhookEndpoint** stores a URL and its subscribed event types. A URL is unique per tenant.
+- **Event** stores the event type and JSON payload.
 
-export function buildApp() {
-    const app = Fastify({
-        logger: true,
-    });
+## Scripts
 
-    app.get("/health/live", async () => {
-        return {
-            status: "ok",
-        }
-    })
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Run with reload on file changes |
+| `npm run typecheck` | Check types without emitting files |
+| `npm run build` | Compile to `dist/` |
+| `npm start` | Run the compiled server |
+| `npm run prisma:migrate` | Create and apply migrations in development |
+| `npm run prisma:generate` | Regenerate the Prisma client after schema changes |
 
-    app.get("/health/ready", async (_request, reply) => {
-        try{
-            await prisma.$queryRaw`SELECT 1`;
+## Current limitations
 
-            return {
-                status: 'ready',
-                dependencies: {
-                    database: "connected",
-                },
-            };
-        }   catch (error) {
-            app.log.error(
-                {err: error},
-                "Database readiness check failed",
-            );
+- Delivery happens inside the `POST /events` request, so slow endpoints delay the response by up to 5 seconds.
+- Failed deliveries are not retried, and delivery results are not stored.
+- Webhooks are not signed, so receivers cannot verify that they came from EventFlow.
+- `POST /tenants` is unauthenticated, and endpoint URLs may point to private network addresses. Do not expose the service publicly as it stands.
+- API keys cannot be rotated or revoked through the API.
+- There are no automated tests.
 
-            return reply.code(503).send({
-                status: "not_ready",
-                dependencies: {
-                    database: "disconnected",
-                }
-            })
-        }
-    });
-
-    app.register(tenantRoutes, { prefix: "/tenants"});
-    app.register(webhookEndpointRoutes, { prefix: "/webhook-endpoints"});
-    app.register(eventAccepterRoute, { prefix: "/events"});
-
-    return app;
-}
-```
-
-### `src/lib/eventAccepter.ts`
-
-```ts
-import { FastifyInstance } from "fastify";
-import { createEvent, EventInputInterface, sendEventToReceiver } from "../modules/events/events.service.js";
-
-export async function eventAccepterRoute (app : FastifyInstance) {
-    app.post<{ Body : EventInputInterface }>("/", async (request, reply) => {
-        try{
-            const event = await createEvent(request.body);
-            const deliveries = await sendEventToReceiver(request.body);
-            console.log("Event is saved in the table and sent to the receiver.");
-            return reply.code(201).send({ event, deliveries});
-        }   catch (err) {
-            request.log.error({err}, "Unable to persist or send the event.");
-            return reply.code(500).send({ error : "Unable to process event."});
-        }
-        
-    });
-}
-```
-
-### `src/modules/events/events.routes.ts`
-
-```ts
-import { FastifyInstance } from "fastify";
-import { createEvent, EventInputInterface } from "./events.service.js";
-
-export async function eventRoutes(app : FastifyInstance){
-    app.post<{ Body : EventInputInterface }>("/", async (request, reply) => {
-        try{
-            const event = await createEvent(request.body);
-            reply.code(201).send(event);
-        }   catch(err) {
-            console.error("Unable to save. Check it");
-        }
-    })
-}
-```
-
-### `src/modules/events/events.service.ts`
-
-```ts
-import type { Prisma } from "../../generated/prisma/client.js";
-import { prisma } from "../../lib/prisma.js";
-
-export interface EventInputInterface {
-    tenantId: string,
-    eventType: string,
-    payload: Prisma.InputJsonValue,
-}
-
-export async function sendEventToReceiver(event : EventInputInterface){
-    const endpoints = await prisma.webhookEndpoint.findMany({
-        where: {
-            tenantId: event.tenantId,
-            subscribedEvents: { has: event.eventType },
-        }, 
-        select: {id : true, url: true}
-    })
-
-    return Promise.all(endpoints.map(async (endpoint) => {
-        try {
-            const response = await fetch(endpoint.url, {
-                method: "POST",
-                headers: { "content-type": "application/json"},
-                body: JSON.stringify({
-                    eventType: event.eventType,
-                    payload: event.payload,
-                }),
-                signal: AbortSignal.timeout(5000),
-            })
-
-            return {
-                endpointId: endpoint.id,
-                success: response.ok
-            }
-        }   catch (err) {
-            console.error(`Could not send event to ${endpoint.url}`, err);
-            return { endpointId: endpoint.id,
-                success: false
-            };
-        }
-    }))
-}
-
-export async function createEvent (input : EventInputInterface) {
-    const event = await prisma.event.create({
-        data: {
-            tenantId: input.tenantId,
-            eventType: input.eventType,
-            payload: input.payload
-        }, 
-        select: {
-            id: true,
-            tenantId: true,
-            payload: true,
-            eventType: true
-        }
-    })
-
-    return event;
-}
-```
-
-### `src/modules/tenants/tenants.routes.ts`
-
-```ts
-import { FastifyInstance } from "fastify";
-import { createTenant, createTenantInterface } from "./tenants.service.js";
-
-export async function tenantRoutes(app : FastifyInstance) {
-    app.post<{Body : createTenantInterface}>("/", async (request, reply) => {
-        try{
-            const tenant = await createTenant(request.body);
-            console.log("Tenant created: "+tenant.name);
-            reply.code(201).send(tenant);
-        }   catch (err) {
-            console.error("There was an error in creating the tenant. Please try again.");
-        }
-    }) 
-}
-```
-
-### `src/modules/tenants/tenants.service.ts`
-
-```ts
-import { prisma } from "../../lib/prisma.js";
-
-export interface createTenantInterface {
-    name : string
-}
-
-export async function createTenant(input : createTenantInterface) {
-    const tenant = await prisma.tenant.create({
-        data: {
-            name : input.name.trim(),
-        }, 
-        select: {
-            id: true,
-            name: true
-        }
-    })
-
-    return tenant;
-}
-```
-
-### `src/modules/webhook-endpoints/webhook-endpoints.routes.ts`
-
-```ts
-import { FastifyInstance } from "fastify";
-import { createWebhookEndpoint, type WebhookEndpointInputInterface } from "./webhook-endpoints.service.js";
-
-export async function webhookEndpointRoutes (app: FastifyInstance) {
-    app.post<{Body : WebhookEndpointInputInterface}>("/", async (request, reply) => {
-        try{
-            const webhookEndpoint = await createWebhookEndpoint(request.body);
-            console.log("Created webhook endpoint: ", webhookEndpoint.url)
-            reply.code(201).send(webhookEndpoint);
-        }   catch (err) {
-            console.error("There is an error in creating webhook endpoint. Please try again.");
-        }
-    })
-}
-```
-
-### `src/modules/webhook-endpoints/webhook-endpoints.service.ts`
-
-```ts
-import { prisma } from "../../lib/prisma.js";
-
-export interface WebhookEndpointInputInterface {
-    tenantId: string,
-    url: string,
-    subscribedEvents: string[]
-}
-
-export async function createWebhookEndpoint(input : WebhookEndpointInputInterface) {
-    const webhookEndpoint = await prisma.webhookEndpoint.create({
-        data: {
-            tenantId: input.tenantId,
-            url: input.url,
-            subscribedEvents: input.subscribedEvents,
-        },
-        select: {
-            id: true,
-            url: true,
-            subscribedEvents: true
-        }
-    })
-
-    return webhookEndpoint;
-}
-```
-
-### `src/lib/prisma.ts`
-
-```ts
-import { PrismaPg  } from "@prisma/adapter-pg";
-import { PrismaClient } from "../generated/prisma/client.js";
-
-import { env } from "../config/env.js";
-
-const adapter = new PrismaPg({
-    connectionString: env.DATABASE_URL,
-});
-
-export const prisma = new PrismaClient({adapter});
-```
-
-### `src/config/env.ts`
-
-```ts
-import "dotenv/config"
-
-function required(name : string): string {
-    const value = process.env[name];
-
-    if(!value){
-        throw new Error(`Missing environment variable: ${name}`);
-    }
-
-    return value;
-}
-
-const port = Number(process.env.PORT ?? 3000);
-
-if(!Number.isInteger(port) || port < 1 || port > 65535){
-    throw new Error("PORT must be valid TCP port.");
-}
-
-export const env = {
-    NODE_ENV: process.env.NODE_ENV ?? "development",
-    PORT: port,
-    DATABASE_URL: required("DATABASE_URL"),
-    REDIS_URL: required("REDIS_URL"),
-}
-```
-
-### `prisma/schema.prisma`
-
-```prisma
-generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
-}
-
-datasource db {
-  provider = "postgresql"
-}
-
-model Tenant {
-  id        String   @id @default(uuid())
-  name      String
-  createdAt DateTime @default(now())
-
-  endpoints WebhookEndpoint[]
-  events    Event[]
-}
-
-model WebhookEndpoint {
-  id               String   @id @default(uuid())
-  tenantId         String
-  url              String
-  subscribedEvents String[] @default([])
-  createdAt        DateTime @default(now())
-
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@unique([tenantId, url])
-  @@index([tenantId])
-}
-
-model Event {
-  id        String   @id @default(uuid())
-  tenantId  String
-  eventType String
-  payload   Json
-  createdAt DateTime @default(now())
-
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@index([tenantId, createdAt])
-}
-```
+Redis runs in Docker Compose, and BullMQ is installed, but the code does not use either yet.
