@@ -1,8 +1,8 @@
-import { FastifyInstance } from "fastify";
-import { createWebhookEndpoint, type WebhookEndpointInputInterface } from "./webhook-endpoints.service.js";
+import type { FastifyInstance } from "fastify";
+import { createWebhookEndpoint, type CreateWebhookEndpointInput } from "./webhook-endpoints.service.js";
 
 export async function webhookEndpointRoutes (app: FastifyInstance) {
-    app.post<{Body : WebhookEndpointInputInterface}>("/", async (request, reply) => {
+    app.post<{Body : CreateWebhookEndpointInput}>("/", async (request, reply) => {
         try{
             const webhookEndpoint = await createWebhookEndpoint(request.body);
             console.log("Created webhook endpoint: ", webhookEndpoint.url)

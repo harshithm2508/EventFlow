@@ -1,5 +1,5 @@
-import { FastifyInstance } from "fastify";
-import { createTenant, type createTenantInterface } from "./tenants.service.js";
+import type { FastifyInstance } from "fastify";
+import { createTenant, type CreateTenantInput } from "./tenants.service.js";
 
 const createTenantSchema = {
     body: {
@@ -13,7 +13,7 @@ const createTenantSchema = {
 };
 
 export async function tenantRoutes(app : FastifyInstance) {
-    app.post<{Body : createTenantInterface}>("/", { schema: createTenantSchema }, async (request, reply) => {
+    app.post<{Body : CreateTenantInput}>("/", { schema: createTenantSchema }, async (request, reply) => {
         try {
             const tenant = await createTenant(request.body);
 

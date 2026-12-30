@@ -1,13 +1,18 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 
-export interface EventInputInterface {
-    tenantId: string,
-    eventType: string,
-    payload: Prisma.InputJsonValue,
+export interface CreateEventInput {
+    tenantId: string;
+    eventType: string;
+    payload: Prisma.InputJsonValue;
 }
 
-export async function sendEventToReceiver(event : EventInputInterface){
+export interface DeliveryResult {
+    endpointId: string;
+    success: boolean;
+}
+
+export async function sendEventToReceiver(event : CreateEventInput) : Promise<DeliveryResult[]> {
     const endpoints = await prisma.webhookEndpoint.findMany({
         where: {
             tenantId: event.tenantId,
@@ -41,7 +46,7 @@ export async function sendEventToReceiver(event : EventInputInterface){
     }))
 }
 
-export async function createEvent (input : EventInputInterface) {
+export async function createEvent (input : CreateEventInput) {
     const event = await prisma.event.create({
         data: {
             tenantId: input.tenantId,

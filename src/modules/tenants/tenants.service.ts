@@ -1,11 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
 
-export interface createTenantInterface {
-    name : string
+export interface CreateTenantInput {
+    name : string;
 }
 
-export async function createTenant(input : createTenantInterface) {
+export interface CreateTenantResult {
+    id : string;
+    name : string;
+    // Raw key, only available at creation
+    apiKey : string;
+}
+
+export async function createTenant(input : CreateTenantInput) : Promise<CreateTenantResult> {
     const apiKey = generateApiKey();
     const keyHash = hashApiKey(apiKey);
 

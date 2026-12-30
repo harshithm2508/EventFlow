@@ -1,8 +1,8 @@
-import { FastifyInstance } from "fastify";
-import { createEvent, EventInputInterface, sendEventToReceiver } from "../modules/events/events.service.js";
+import type { FastifyInstance } from "fastify";
+import { createEvent, type CreateEventInput, sendEventToReceiver } from "../modules/events/events.service.js";
 
 export async function eventAccepterRoute (app : FastifyInstance) {
-    app.post<{ Body : EventInputInterface }>("/", async (request, reply) => {
+    app.post<{ Body : CreateEventInput }>("/", async (request, reply) => {
         try{
             const event = await createEvent(request.body);
             const deliveries = await sendEventToReceiver(request.body);
