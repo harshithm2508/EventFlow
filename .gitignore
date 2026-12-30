@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+secret.txt
 src/generated/prisma/
 coverage/
 *.log

@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
 
 export interface createTenantInterface {
@@ -5,15 +6,31 @@ export interface createTenantInterface {
 }
 
 export async function createTenant(input : createTenantInterface) {
+    const apiKey = generateApiKey();
+    const keyHash = hashApiKey(apiKey);
+
     const tenant = await prisma.tenant.create({
         data: {
-            name : input.name.trim(),
+            name: input.name.trim(),
+            apiKey: {
+                create: {
+                    keyHash
+                }
+            }, 
         }, 
-        select: {
-            id: true,
+        select : {
+            id: true, 
             name: true
         }
     })
 
-    return tenant;
+    return {...tenant, apiKey};
+}
+
+function generateApiKey() : string {
+    return `ef_live_${randomBytes(32).toString("hex")}`;
+}
+
+function hashApiKey(apiKey : string) : string {
+    return createHash("sha256").update(apiKey).digest("hex");
 }
