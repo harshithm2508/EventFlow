@@ -10,6 +10,9 @@ export function buildApp() {
         logger: true,
     });
 
+    // Filled in by authenticateTenant on routes that need an API key
+    app.decorateRequest("tenantId", "");
+
     app.get("/health/live", async () => {
         return {
             status: "ok",

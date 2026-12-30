@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { generateApiKey, hashApiKey } from "../../lib/apiKey.js";
 import { prisma } from "../../lib/prisma.js";
 
 export interface CreateTenantInput {
@@ -32,12 +32,4 @@ export async function createTenant(input : CreateTenantInput) : Promise<CreateTe
     })
 
     return {...tenant, apiKey};
-}
-
-function generateApiKey() : string {
-    return `ef_live_${randomBytes(32).toString("hex")}`;
-}
-
-function hashApiKey(apiKey : string) : string {
-    return createHash("sha256").update(apiKey).digest("hex");
 }
