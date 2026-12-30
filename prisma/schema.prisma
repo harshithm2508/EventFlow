@@ -14,6 +14,7 @@ model Tenant {
 
   endpoints WebhookEndpoint[]
   events    Event[]
+  apiKey    ApiKey?
 }
 
 model WebhookEndpoint {
@@ -39,4 +40,13 @@ model Event {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, createdAt])
+}
+
+model ApiKey {
+  id        String   @id @default(uuid())
+  tenantId  String   @unique
+  keyHash   String   @unique
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
