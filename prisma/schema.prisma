@@ -7,6 +7,12 @@ datasource db {
   provider = "postgresql"
 }
 
+enum DeliveryStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
 model Tenant {
   id        String   @id @default(uuid())
   name      String
@@ -24,7 +30,8 @@ model WebhookEndpoint {
   subscribedEvents String[] @default([])
   createdAt        DateTime @default(now())
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
 
   @@unique([tenantId, url])
   @@index([tenantId])
@@ -37,7 +44,8 @@ model Event {
   payload   Json
   createdAt DateTime @default(now())
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deliveries Delivery[]
 
   @@index([tenantId, createdAt])
 }
@@ -49,4 +57,20 @@ model ApiKey {
   createdAt DateTime @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model Delivery {
+  id         String         @id @default(uuid())
+  eventId    String
+  endpointId String
+  status     DeliveryStatus @default(PENDING)
+  attempts   Int            @default(0)
+  lastError  String?
+  createdAt  DateTime       @default(now())
+
+  event    Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, endpointId])
+  @@index([status])
 }
